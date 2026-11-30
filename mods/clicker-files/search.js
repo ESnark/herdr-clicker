@@ -1,8 +1,9 @@
 // Finding files by name for the Files panel's filter: what to ask git, and the rows its answer
 // makes. No Herdr calls here, so it runs under node too.
 
-// How many files a search shows.
-export const FOUND = 500;
+// How many files a search shows, and how many it keeps. The rest are kept to be narrowed (see
+// narrow), so a longer text needs no new search.
+export const FOUND = 500, KEEP = 5000;
 
 // The arguments that make git list the files whose name matches. git does the matching, so a big
 // repo's full list never reaches this slow JS. Tracked files and new ones; nothing .gitignore
@@ -24,7 +25,7 @@ export function nameTest(query) {
 
 // The first `limit` different paths of git's answer (NUL after each), and whether there are more.
 // A conflicted file is listed several times; a path ending in / is another repo, not a file.
-export function parsePaths(out, limit = FOUND) {
+export function parsePaths(out, limit = KEEP) {
   const paths = new Set();
   for (let at = 0; at < out.length;) {
     let end = out.indexOf("\0", at);
@@ -36,6 +37,27 @@ export function parsePaths(out, limit = FOUND) {
     paths.add(path);
   }
   return { paths: [...paths], more: false };
+}
+
+// git's `icase` folds ASCII letters only, so this does too.
+const lower = (s) => s.replace(/[A-Z]/g, c => c.toLowerCase());
+
+// The answer for `query` out of `answers` ({ query, paths, more }) that git gave for other texts,
+// or null when only git knows. A name that holds the new text holds every part of it, so a
+// complete answer for a part has all the files. Plain text only: a `*` or a folder's name
+// (`user/index`) doesn't match that way.
+export function narrow(answers, query) {
+  const same = answers.find(a => a.query === query);
+  if (same) return same;
+  if (/[*/]/.test(query)) return null;
+  const text = lower(query);
+  let from = null;
+  for (const a of answers) {
+    if (a.more || /[*/]/.test(a.query) || !text.includes(lower(a.query))) continue;
+    if (!from || a.paths.length < from.paths.length) from = a;
+  }
+  if (!from) return null;
+  return { query, more: false, paths: from.paths.filter(p => lower(p.slice(p.lastIndexOf("/") + 1)).includes(text)) };
 }
 
 // The rows that show `paths` as an open tree, folders first. A folder whose only content is one

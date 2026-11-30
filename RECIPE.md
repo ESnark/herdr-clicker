@@ -77,9 +77,12 @@ machine every second and copies new text here (`mods/clicker-spaces/clipboard.js
 - *Filter.* The header's search button shows a field under the header, and hides it again; the
   field takes the keyboard when it shows. Esc in it hides it too. Hiding it clears the filter
   and the tree is back as it was. The text matches anywhere in the file's name (not in its
-  folders), upper and lower case alike; with a `*` it is the whole name (`*.test.ts`). 200 ms
-  after the last key, git finds the files in the whole shown worktree on its machine: tracked
-  and new ones, not those `.gitignore` leaves out. They show in their folders, all open (a click
+  folders), upper and lower case alike; with a `*` it is the whole name (`*.test.ts`). git finds
+  the files in the whole shown worktree on its machine: tracked and new ones, not those
+  `.gitignore` leaves out. The first key after a pause searches at once, the next ones 80 ms after
+  the last key. A text that holds an earlier one (`userc` after `user`) is picked out of the
+  earlier answer without git, if that answer was complete (up to 5,000 files are kept), and a
+  text searched before shows its answer again. The files found show in their folders, all open (a click
   closes one); a folder that holds only one folder shares its row (`src/main/kotlin`). At most
   500 files show. The search runs again after the panel refreshes, less often when it is slow.
   The filter stays while a file is open and when the panel moves to another worktree. Outside a

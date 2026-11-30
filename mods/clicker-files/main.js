@@ -27,7 +27,7 @@ import { spaces, panes, focused, agents, exec, readTextFile, watchFolder, theme,
 import * as fs from "fs/promises";
 import { splitMarkdown, hash } from "./blocks.js";
 import { fromBase64, imageSize } from "./media.js";
-import { FOUND, nameTest, parsePaths, searchArgs, treeRows } from "./search.js";
+import { FOUND, narrow, nameTest, parsePaths, searchArgs, treeRows } from "./search.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -84,6 +84,8 @@ const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", 
 const PER_FOLDER = 500, TOTAL = 5000;
 const SHARED_KEY = "clicker-files.worktree";
 const ASK_EVERY = 3000;
+// The filter: how long a pause in typing is, and how many of git's answers are kept.
+const TYPING = 80, ANSWERS = 20;
 // Markdown files open on a Preview tab (rendered) beside a Markdown tab (the source).
 const MARKDOWN = /\.(md|markdown|mdown|mkd|mkdn|mdx)$/i;
 // Mermaid files open on a Preview tab (the diagram) beside a Source tab.
@@ -214,17 +216,16 @@ export default class Files extends View {
     }
     // Cache files not written for a month go; one still needed is written again.
     if (!checking()) exec("find", [`${appHome()}/${CACHE}`, "-type", "f", "-mtime", "+30", "-delete"]).catch(() => {});
-    // The file name filter (see searchIfDue). `found` is the last answer: { context, query, paths,
-    // more, error, next }; `folded` the folders closed in it.
+    // The file name filter (see search). `found` is the answer shown: { context, query, paths,
+    // more, error }; `folded` the folders closed in it; `answers` what git gave for this folder,
+    // newest first, and the texts it is being asked for.
     this.filtering = false; this.query = ""; this.typedAt = 0;
-    this.found = null; this.searching = null; this.searchAgain = false; this.folded = new Set();
+    this.found = null; this.searchAgain = false; this.searchNext = 0; this.folded = new Set();
+    this.answers = { context: null, list: [], running: new Set() };
     this.input = InputState.new({ placeholder: "Filter by file name" });
     this.input.on("change", (_e, cx) => {
       const query = this.input.value().trim();
-      if (query === this.query) return;
-      this.query = query; this.typedAt = Date.now(); this.folded = new Set();
-      if (!query) this.found = null;
-      cx.notify();
+      if (query !== this.query) this.typed(query, cx);
     });
     this.input.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
@@ -243,6 +244,7 @@ export default class Files extends View {
       this.leaveInput();
       this.input.set_value("");
       this.query = ""; this.found = null; this.folded = new Set();
+      this.answers = { context: null, list: [], running: new Set() };
     }
     cx.notify();
   }
@@ -254,30 +256,65 @@ export default class Files extends View {
     this.input.blur();
   }
 
-  // Runs the search the filter needs, from a timer: work started while drawing doesn't come back.
-  // It waits for a pause in typing, and one search runs at a time (a newer text follows it). A
-  // refresh asks for the same search again, sooner or later by how long the last one took.
+  // The text changed. Answers git already gave may hold this one's (no search then). The first
+  // key after a pause searches at once, the next ones when no key came for TYPING ms.
+  typed(query, cx) {
+    const now = Date.now(), pause = now - this.typedAt;
+    this.query = query; this.typedAt = now; this.folded = new Set();
+    if (!query) this.found = null;
+    else if (!this.answer()) {
+      if (pause > 4 * TYPING) this.search(cx);
+      else cx.timer.after(TYPING, cx => { if (this.typedAt === now) this.search(cx); });
+    }
+    cx.notify();
+  }
+
+  // Shows the answer for the text if the ones git gave hold it.
+  answer() {
+    const found = this.answers.context === this.context && narrow(this.answers.list, this.query);
+    if (found) this.found = { ...found, context: this.context };
+    return Boolean(found);
+  }
+
+  // What the typing doesn't start: the search in a folder the panel just moved to, and the same
+  // search again after a refresh, sooner or later by how long the last one took. From a timer:
+  // work started while drawing doesn't come back.
   searchIfDue(cx) {
     // A file is open, so the field is not drawn: it must not keep the keyboard.
     if (this.file) this.leaveInput();
+    if (!this.filtering || !this.query || Date.now() < this.typedAt + TYPING) return;
+    const known = this.found?.context === this.context && this.found.query === this.query;
+    if (!known || (this.searchAgain && Date.now() >= this.searchNext)) this.search(cx, known);
+  }
+
+  // Asks git for the text's files. Two searches may run at once: the one for the first key
+  // shouldn't hold up the text that followed it. `again`: the answers are old, replace them.
+  search(cx, again = false) {
     const context = this.context, query = this.query;
-    if (!this.filtering || !query || !context?.cwd || this.searching === context || Date.now() < this.typedAt + 200) return;
-    const known = this.found?.context === context && this.found.query === query;
-    if (known && !(this.searchAgain && Date.now() >= this.found.next)) return;
-    if (!this.current(context) || !this.target().repo) return;
-    this.searching = context;
-    this.searchAgain = false;
+    if (!this.filtering || !query || !context?.cwd || !this.current(context) || !this.target().repo) return;
+    if (this.answers.context !== context) this.answers = { context, list: [], running: new Set() };
+    const answers = this.answers;
+    if (answers.running.size >= 2 || answers.running.has(query)) return;
+    if (!again && this.answer()) { cx.notify(); return; }
+    answers.running.add(query);
+    if (again) this.searchAgain = false;
     cx.spawn(async cx => {
       const started = Date.now();
-      let answer;
+      let got;
       try {
         const r = await exec("git", searchArgs(query), { cwd: context.cwd, on: context.on, timeout: 20000 });
         if (r.code !== 0) throw new Error(r.stderr.trim() || "git could not list the files");
-        answer = parsePaths(r.stdout);
-      } catch (e) { answer = { paths: [], more: false, error: String(e?.message ?? e) }; }
-      if (this.searching === context) this.searching = null;
-      if (this.context !== context || !this.filtering || !this.query) return;
-      this.found = { ...answer, context, query, next: Date.now() + Math.min(60000, 5 * (Date.now() - started)) };
+        got = { query, ...parsePaths(r.stdout) };
+      } catch (e) { got = { query, paths: [], more: false, error: String(e?.message ?? e) }; }
+      answers.running.delete(query);
+      if (this.answers !== answers || this.context !== context || !this.filtering) return;
+      this.searchNext = Date.now() + Math.min(60000, 5 * (Date.now() - started));
+      // An error is shown, but nothing is taken out of it.
+      if (got.error) { if (this.query === query) this.found = { ...got, context }; }
+      else answers.list = [got, ...(again ? [] : answers.list.filter(a => a.query !== query))].slice(0, ANSWERS);
+      if (!this.query) return;
+      // The text may have changed meanwhile: this answer may hold it, else git is asked.
+      if (!got.error && !this.answer() && Date.now() >= this.typedAt + TYPING) this.search(cx);
       cx.notify();
     });
   }
@@ -1074,7 +1111,13 @@ export default class Files extends View {
     if (tg.repo) {
       if (this.found?.context !== this.context) return null;
       // git still lists a tracked file that was deleted.
-      return { ...this.found, paths: this.found.paths.filter(p => this.marks[`${this.root}/${p}`] !== "D") };
+      const paths = [];
+      for (const p of this.found.paths) {
+        if (this.marks[`${this.root}/${p}`] === "D") continue;
+        if (paths.length >= FOUND) return { ...this.found, paths, more: true };
+        paths.push(p);
+      }
+      return { ...this.found, paths };
     }
     if (!this.entries.has("")) return null;
     const match = nameTest(this.query), paths = [];
