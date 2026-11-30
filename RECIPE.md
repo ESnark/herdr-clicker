@@ -74,9 +74,9 @@ machine every second and copies new text here (`mods/clicker-spaces/clipboard.js
   A picked worktree shows a pin and holds until focus moves to another pane or that pane
   moves to another worktree. The shown worktree is published as shared
   `clicker-files.worktree` (`{ space, on, root, picked }`).
-- *Filter.* The header's search button shows a field under the header, and hides it again; the
-  field takes the keyboard when it shows. Esc in it hides it too. Hiding it clears the filter
-  and the tree is back as it was. The text matches anywhere in the file's name (not in its
+- *Search.* A bar at the bottom of the panel has a search button at its left. It shows a field
+  in the bar, and hides it again; the field takes the keyboard when it shows. Esc in it hides it
+  too. Hiding it ends the search and the tree is back as it was. The text matches anywhere in the file's name (not in its
   folders), upper and lower case alike; with a `*` it is the whole name (`*.test.ts`). git finds
   the files in the whole shown worktree on its machine: tracked and new ones, not those
   `.gitignore` leaves out. The first key after a pause searches at once, the next ones 80 ms after
@@ -85,8 +85,21 @@ machine every second and copies new text here (`mods/clicker-spaces/clipboard.js
   text searched before shows its answer again. The files found show in their folders, all open (a click
   closes one); a folder that holds only one folder shares its row (`src/main/kotlin`). At most
   500 files show. The search runs again after the panel refreshes, less often when it is slow.
-  The filter stays while a file is open and when the panel moves to another worktree. Outside a
+  The search stays while a file is open and when the panel moves to another worktree. Outside a
   git repo only the open folders are searched.
+- *Filter.* The bar's filter button, at its right, opens a menu of checkboxes above it. The
+  button is blue while the filter isn't at its defaults.
+  - **Show**: **Dependencies** (`node_modules`, `.venv`, `Pods`, …) and **Build caches**
+    (`__pycache__`, `.gradle`, `.turbo`, `.next`, …), both unchecked at first; the choice is
+    kept across restarts. `filter.js` has the names. `vendor` (Dependencies) and `dist`,
+    `build`, `target`, `out`, `coverage`, `.build`, `.cache` (Build caches) count only when git
+    ignores the folder (`git check-ignore`, remembered for a minute): people also keep source
+    under those names. A hidden folder keeps its row; open, it says "Hidden by filter".
+  - **Only these extensions**: the extensions of the files listed or found so far. None checked
+    shows every file; folders always show. Kept for each worktree until Herdr restarts.
+  - Hidden folders are not listed and not searched, and the search takes only the checked
+    extensions. A change that is only inside hidden folders doesn't refresh the panel (the poll
+    every 10 s still does). `git status` runs unfiltered: the Changes panel shares it.
 - *Preview.* Markdown (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`, `.mdx`) and Mermaid
   (`.mmd`, `.mermaid`) files always show rendered in the panel. An expand button at the
   header's right end opens the file in a dialog (82% × 86% of the window; Esc or × closes
@@ -142,10 +155,10 @@ machine every second and copies new text here (`mods/clicker-spaces/clipboard.js
   `shared`/`setShared`, `setAgentOrder`, `layout`, `window`, `run` (`pane.focus`,
   `layout.resize`, `terminal.pin`, …), `exec`, `readTextFile`, `watchFolder`,
   `openOverlay`/`closeOverlay`, `appHome`, `home`, `checking`. `gpui-base`: `HoverCard`
-  (the space card), `Popover` (the worktree select), `Input` (the file name filter), `TextView` (Markdown), `Editor`
+  (the space card), `Popover` (the worktree select, the filter menu), `Input` (the file name search), `TextView` (Markdown), `Editor`
   (source). `fs/promises` for the cache.
 - Programs: `git` (`rev-parse`, `worktree list --porcelain -z`, `ls-files` with an
-  `:(icase,glob)` pathspec for the filter (`search.js`), `status`: one scan per repo,
+  `:(icase,glob)` pathspec for the search (`search.js`), `check-ignore`, `status`: one scan per repo,
   shared with the Changes panel as in the shipped `files` mod; it waits longer after a slow
   scan and stops while the window isn't in front), `sh` (folder
   listing, as shipped), `find` (when the panel starts, removes cache files not written for

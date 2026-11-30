@@ -9,11 +9,21 @@ export const FOUND = 500, KEEP = 5000;
 // repo's full list never reaches this slow JS. Tracked files and new ones; nothing .gitignore
 // leaves out. No shell: the same call works on Windows.
 // Plain text matches anywhere in the name; with a `*` the pattern is the whole name (*.test.ts).
-export function searchArgs(query) {
+// `without`: names of folders to leave out. `exts`: only files with one of these extensions, as
+// far as a pattern can say it (parsePaths checks the rest).
+export function searchArgs(query, without = [], exts = []) {
   // Special characters go in brackets: on Windows git takes a backslash for a slash.
-  const literal = query.replace(/[\\?\[]/g, c => c === "\\" ? "[\\\\]" : `[${c}]`);
-  const name = query.includes("*") ? literal : `*${literal}*`;
-  return ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", `:(icase,glob)**/${name}`];
+  const literal = (text) => text.replace(/[\\?\[]/g, c => c === "\\" ? "[\\\\]" : `[${c}]`);
+  let names = [query.includes("*") ? literal(query) : `*${literal(query)}*`];
+  if (exts.length && !exts.includes("") && !query.includes("*")) names = exts.flatMap(ext => {
+    // The text is before the extension, or runs into it (`a.t` and .ts), or is inside it (`s`).
+    const out = [`*${literal(query)}*${literal(ext)}`], text = query.toLowerCase();
+    for (let n = 1; n <= ext.length; n++) if (text.endsWith(ext.slice(0, n))) out.push(`*${literal(query)}${literal(ext.slice(n))}`);
+    if (ext.includes(text)) out.push(`*${literal(ext)}`);
+    return out;
+  });
+  return ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
+    ...new Set(names.map(n => `:(icase,glob)**/${n}`)), ...without.map(n => `:(exclude,glob)**/${n}/**`)];
 }
 
 // The same match for a name, for folders git doesn't know.
@@ -23,16 +33,17 @@ export function nameTest(query) {
   return (name) => re.test(name);
 }
 
-// The first `limit` different paths of git's answer (NUL after each), and whether there are more.
+// The first `limit` different paths of git's answer (NUL after each) that `accept` takes, and
+// whether there are more.
 // A conflicted file is listed several times; a path ending in / is another repo, not a file.
-export function parsePaths(out, limit = KEEP) {
+export function parsePaths(out, accept = () => true, limit = KEEP) {
   const paths = new Set();
   for (let at = 0; at < out.length;) {
     let end = out.indexOf("\0", at);
     if (end < 0) end = out.length;
     const path = out.slice(at, end);
     at = end + 1;
-    if (!path || path.endsWith("/") || paths.has(path)) continue;
+    if (!path || path.endsWith("/") || paths.has(path) || !accept(path)) continue;
     if (paths.size >= limit) return { paths: [...paths], more: true };
     paths.add(path);
   }

@@ -1,5 +1,5 @@
 // clicker-files: modified from Herdr's shipped `files` mod (herdrdev/herdr-app, Apache-2.0).
-// Changes: a worktree select, a file name filter, a preview that opens in a larger dialog with Preview/Markdown tabs,
+// Changes: a worktree select, a file name search and filters, a preview that opens in a larger dialog with Preview/Markdown tabs,
 // mermaid diagrams and images in the preview, image files shown as pictures.
 //
 // A lazy file browser for the focused pane's worktree, with bounded read-only previews.
@@ -10,8 +10,11 @@
 // another pane or that pane moves to another worktree; then it follows again.
 // The shown worktree is published as shared "clicker-files.worktree" for other mods.
 //
-// The header's search button shows a field that filters the files by name: git finds them in the
-// whole worktree (./search.js), closed folders too. Hiding the field ends the filter.
+// The bar at the bottom has a search button, which shows a field that searches the files by name:
+// git finds them in the whole worktree (./search.js), closed folders too. Hiding the field ends
+// the search. Its filter button opens a menu of what shows (./filter.js): folders of dependencies
+// and of build caches (neither, at first) and file extensions. A hidden folder keeps its row, but
+// what is in it is not listed, searched or followed.
 //
 // Markdown and mermaid files (.mmd, .mermaid) always show rendered in the panel. The expand
 // button at the header's right opens the same file in a dialog (this mod again, with
@@ -27,6 +30,7 @@ import { spaces, panes, focused, agents, exec, readTextFile, watchFolder, theme,
 import * as fs from "fs/promises";
 import { splitMarkdown, hash } from "./blocks.js";
 import { fromBase64, imageSize } from "./media.js";
+import { KINDS, extOf, hiddenFolder, hiddenNames, needsIgnoreCheck } from "./filter.js";
 import { FOUND, narrow, nameTest, parsePaths, searchArgs, treeRows } from "./search.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
@@ -86,6 +90,9 @@ const SHARED_KEY = "clicker-files.worktree";
 const ASK_EVERY = 3000;
 // The filter: how long a pause in typing is, and how many of git's answers are kept.
 const TYPING = 80, ANSWERS = 20;
+// How long git's word that a folder is ignored holds (a change of a .gitignore here ends it), and
+// how many extensions the filter menu lists.
+const IGNORED_FOR = 60000, EXTENSIONS = 40;
 // Markdown files open on a Preview tab (rendered) beside a Markdown tab (the source).
 const MARKDOWN = /\.(md|markdown|mdown|mkd|mkdn|mdx)$/i;
 // Mermaid files open on a Preview tab (the diagram) beside a Source tab.
@@ -192,6 +199,12 @@ export default class Files extends View {
     this.menuOpen = false;
     // The markdown tab last chosen, kept across restarts; Preview by default.
     try { this.mdMode = localStorage.getItem("md-mode") === "markdown" ? "markdown" : "preview"; } catch { this.mdMode = "preview"; }
+    // The filter menu: which kinds of folder show (kept across restarts), and the extensions
+    // checked (none: every file), kept for each worktree.
+    this.shown = { deps: false, caches: false };
+    try { const kept = JSON.parse(localStorage.getItem("shown") ?? "{}"); for (const k of Object.keys(this.shown)) this.shown[k] = kept?.[k] === true; } catch {}
+    this.exts = new Set();
+    this.filterOpen = false;
     this.diagrams = new Map(); // hash of source and colors -> { state: "ok" | "error", path, width, height, error }
     // spot(on, image path) -> { state: "ok" | "error", path, width, height, bytes, ext, error, stale }:
     // markdown images and the open image file. A stale one still shows until it is copied again.
@@ -216,13 +229,13 @@ export default class Files extends View {
     }
     // Cache files not written for a month go; one still needed is written again.
     if (!checking()) exec("find", [`${appHome()}/${CACHE}`, "-type", "f", "-mtime", "+30", "-delete"]).catch(() => {});
-    // The file name filter (see search). `found` is the answer shown: { context, query, paths,
+    // The file name search (see search). `found` is the answer shown: { context, query, paths,
     // more, error }; `folded` the folders closed in it; `answers` what git gave for this folder,
     // newest first, and the texts it is being asked for.
     this.filtering = false; this.query = ""; this.typedAt = 0;
     this.found = null; this.searchAgain = false; this.searchNext = 0; this.folded = new Set();
     this.answers = { context: null, list: [], running: new Set() };
-    this.input = InputState.new({ placeholder: "Filter by file name" });
+    this.input = InputState.new({ placeholder: "Search by file name" });
     this.input.on("change", (_e, cx) => {
       const query = this.input.value().trim();
       if (query !== this.query) this.typed(query, cx);
@@ -234,7 +247,7 @@ export default class Files extends View {
     cx.timer.every(500, cx => this.refreshIfDue(cx));
   }
 
-  // Shows or hides the filter field. Hiding it ends the filter: the tree is back as it was.
+  // Shows or hides the search field. Hiding it ends the search: the tree is back as it was.
   toggleFilter(cx) {
     this.filtering = !this.filtering;
     if (this.filtering) {
@@ -249,7 +262,7 @@ export default class Files extends View {
     cx.notify();
   }
 
-  // Gives the keyboard back if the filter field has it, before the field goes away.
+  // Gives the keyboard back if the search field has it, before the field goes away.
   leaveInput() {
     if (!this.typing) return;
     this.typing = false;
@@ -293,7 +306,7 @@ export default class Files extends View {
     const context = this.context, query = this.query;
     if (!this.filtering || !query || !context?.cwd || !this.current(context) || !this.target().repo) return;
     if (this.answers.context !== context) this.answers = { context, list: [], running: new Set() };
-    const answers = this.answers;
+    const answers = this.answers, without = hiddenNames(this.shown), exts = [...this.exts];
     if (answers.running.size >= 2 || answers.running.has(query)) return;
     if (!again && this.answer()) { cx.notify(); return; }
     answers.running.add(query);
@@ -302,9 +315,9 @@ export default class Files extends View {
       const started = Date.now();
       let got;
       try {
-        const r = await exec("git", searchArgs(query), { cwd: context.cwd, on: context.on, timeout: 20000 });
+        const r = await exec("git", searchArgs(query, without, exts), { cwd: context.cwd, on: context.on, timeout: 20000 });
         if (r.code !== 0) throw new Error(r.stderr.trim() || "git could not list the files");
-        got = { query, ...parsePaths(r.stdout) };
+        got = { query, ...parsePaths(r.stdout, p => !exts.length || exts.includes(extOf(p))) };
       } catch (e) { got = { query, paths: [], more: false, error: String(e?.message ?? e) }; }
       answers.running.delete(query);
       if (this.answers !== answers || this.context !== context || !this.filtering) return;
@@ -317,6 +330,44 @@ export default class Files extends View {
       if (!got.error && !this.answer() && Date.now() >= this.typedAt + TYPING) this.search(cx);
       cx.notify();
     });
+  }
+
+  // The outermost hidden folder on `path` (a path under the root), or null.
+  hidden(path) {
+    return hiddenFolder(path, this.shown, folder => this.context?.ignored?.get(folder)?.yes === true);
+  }
+
+  // Nothing the panel shows depends on this change: it is inside a hidden folder, or is that
+  // folder itself, already in its place. (One that was deleted goes with the next poll.)
+  unseen(abs, root) {
+    if (!inside(abs, root) || abs === root) return false;
+    const path = abs.slice(root.endsWith("/") ? root.length : root.length + 1), folder = this.hidden(path);
+    if (!folder || (this.file && inside(`${root}/${this.file}`, abs))) return false;
+    if (path !== folder) return true;
+    const cut = folder.lastIndexOf("/"), list = this.entries.get(cut < 0 ? "" : folder.slice(0, cut));
+    return !list || list.some(e => e.name === folder.slice(cut + 1));
+  }
+
+  // A kind of folder shows now, or doesn't: open folders that came back are read, hidden ones
+  // are forgotten, and a search runs again.
+  toggleKind(kind, cx) {
+    this.shown[kind] = !this.shown[kind];
+    try { localStorage.setItem("shown", JSON.stringify(this.shown)); } catch {}
+    for (const path of [...this.entries.keys()]) if (path && this.hidden(path)) this.entries.delete(path);
+    for (const path of this.folders) this.open(path, cx);
+    this.filterChanged(cx);
+  }
+
+  toggleExt(ext, cx) {
+    if (!this.exts.delete(ext)) this.exts.add(ext);
+    this.filterChanged(cx);
+  }
+
+  // Git's answers were for the old filter. The files found stay until the new answer is in.
+  filterChanged(cx) {
+    this.answers = { context: null, list: [], running: new Set() };
+    if (this.found) this.found.query = null;
+    cx.notify();
   }
 
   // Refreshes when it's time, as the shipped panel does: after a save the watch saw (no sooner
@@ -422,6 +473,9 @@ export default class Files extends View {
           const hit = (abs) => changed.some(p => p === abs || inside(abs, p));
           if (this.staleWhere((on, abs) => !on && hit(abs))) this.wantMedia = true;
           if (this.view) { this.reread(cx); continue; }
+          if (changed.some(p => p.endsWith("/.gitignore"))) context.ignoredAt = Date.now();
+          // Installing packages or building saves thousands of files nobody looks at.
+          if (changed.every(p => this.unseen(p, root))) continue;
           context.dirtyAt = Date.now() + 1;
           this.refreshIfDue(cx);
         }
@@ -444,10 +498,26 @@ export default class Files extends View {
   async loadFolder(path, context) {
     const { on, cwd: root } = context;
     const entries = await directory(path ? `${root}/${path}` : root, on);
-    if (!this.current(context) || (path && !this.folders.has(path))) return;
+    await this.checkIgnored(path, entries, context);
+    if (!this.current(context) || (path && (!this.folders.has(path) || this.hidden(path)))) return;
     const used = [...this.entries.entries()].filter(([p]) => p !== path).reduce((n, [, e]) => n + e.length, 0);
     this.entries.set(path, entries.slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used))).sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name)));
     if (entries.length > PER_FOLDER || used + entries.length > TOTAL) this.limited = true;
+  }
+
+  // Asks git which of a folder's entries are ignored, for names that alone don't tell.
+  async checkIgnored(path, entries, context) {
+    const known = context.ignored ??= new Map(), now = Date.now();
+    const old = (p) => !known.has(p) || known.get(p).at < Math.max(context.ignoredAt ?? 0, now - IGNORED_FOR);
+    const ask = entries.filter(e => e.dir && needsIgnoreCheck(e.name)).map(e => path ? `${path}/${e.name}` : e.name).filter(old);
+    if (!ask.length || !this.target().repo) return;
+    try {
+      const r = await exec("git", ["-c", "core.quotePath=false", "check-ignore", "--", ...ask], { cwd: context.cwd, on: context.on });
+      // 0: some are, 1: none is, else it couldn't say.
+      if (r.code !== 0 && r.code !== 1) return;
+      const yes = new Set(r.stdout.split(/\r?\n/));
+      for (const p of ask) known.set(p, { yes: yes.has(p), at: now });
+    } catch {} // the machine is away: keep what it knew
   }
 
   refresh(cx) {
@@ -458,11 +528,12 @@ export default class Files extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       if (this.context) {
-        this.saved.set(this.context.key, { folders: this.folders, file: this.file });
+        this.saved.set(this.context.key, { folders: this.folders, file: this.file, exts: this.exts });
         this.context.watch?.pending?.cancel();
       }
       const saved = this.saved.get(next);
       this.context = { key: next, cwd: root, on, dirtyAt: 0 }; this.root = root; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
+      this.exts = new Set(saved?.exts);
       this.pending = new Set(); this.marks = {}; this.show(null); this.error = null; this.limited = false;
       this.loading = false;
       if (saved?.file) this.show(saved.file, cx);
@@ -496,6 +567,7 @@ export default class Files extends View {
         const dirtyAtListing = context.dirtyAt;
         for (const path of ["", ...this.folders]) {
           if (!this.current(context)) return;
+          if (path && this.hidden(path)) continue;
           await this.loadFolder(path, context);
         }
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: root, on }).catch(() => null);
@@ -531,6 +603,18 @@ export default class Files extends View {
     });
   }
 
+  // Reads an open folder, unless it is hidden or read already.
+  open(path, cx) {
+    if (this.entries.has(path) || this.pending.has(path) || this.hidden(path)) return;
+    const context = this.context;
+    this.pending.add(path);
+    cx.spawn(async cx => {
+      try { await this.loadFolder(path, context); }
+      catch (e) { if (this.current(context)) this.error = String(e); }
+      finally { if (this.context === context) this.pending.delete(path); cx.notify(); }
+    });
+  }
+
   toggle(path, cx) {
     if (this.folders.has(path)) {
       for (const folder of [...this.folders]) if (folder === path || folder.startsWith(path + "/")) {
@@ -539,15 +623,7 @@ export default class Files extends View {
       }
     } else {
       this.folders.add(path);
-      if (!this.entries.has(path) && !this.pending.has(path)) {
-        const context = this.context;
-        this.pending.add(path);
-        cx.spawn(async cx => {
-          try { await this.loadFolder(path, context); }
-          catch (e) { if (this.current(context)) this.error = String(e); }
-          finally { if (this.context === context) this.pending.delete(path); cx.notify(); }
-        });
-      }
+      this.open(path, cx);
     }
     cx.notify();
   }
@@ -1099,13 +1175,16 @@ export default class Files extends View {
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
+      if (!entry.dir && this.exts.size && !this.exts.has(extOf(entry.name))) continue;
       out.push(this.row({ ...entry, path, open, depth }, (path, cx) => this.toggle(path, cx), t));
-      if (entry.dir && open) this.rows(path, depth + 1, out, t);
+      if (!entry.dir || !open) continue;
+      if (this.hidden(path)) out.push(div().id(`hidden-${path}`).h(24).flex_none().pl(8 + (depth + 1) * 18 + 19).flex().items_center().text_size(11.5).text_color(t.dim).child("Hidden by filter"));
+      else this.rows(path, depth + 1, out, t);
     }
     return out;
   }
 
-  // The filter's files: git's answer (the last one, until a newer one is in), or, outside a repo,
+  // The search's files: git's answer (the last one, until a newer one is in), or, outside a repo,
   // those of the folders that are open. null: no answer for this folder yet.
   foundFiles(tg) {
     if (tg.repo) {
@@ -1122,14 +1201,14 @@ export default class Files extends View {
     if (!this.entries.has("")) return null;
     const match = nameTest(this.query), paths = [];
     for (const [prefix, list] of this.entries) for (const e of list) {
-      if (e.dir || !match(e.name)) continue;
+      if (e.dir || !match(e.name) || (this.exts.size && !this.exts.has(extOf(e.name)))) continue;
       if (paths.length >= FOUND) return { paths, more: true };
       paths.push(prefix ? `${prefix}/${e.name}` : e.name);
     }
     return { paths, more: false };
   }
 
-  // The tree while a filter is on: only the files it found, in their folders, all open.
+  // The tree while a search is on: only the files it found, in their folders, all open.
   filtered(tg, t) {
     const found = this.foundFiles(tg);
     const note = (text) => div().p(8).text_size(11).text_color(t.dim).child(text);
@@ -1143,23 +1222,82 @@ export default class Files extends View {
     return out;
   }
 
-  // The panel header's search button: shows or hides the filter field.
-  filterButton(t) {
-    return div().id("files-filter").size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
-      .when(this.filtering, el => el.bg(t.raised).text_color(t.foreground))
-      .when(!this.filtering, el => el.text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)))
-      .tooltip(this.filtering ? "Hide the filter (Esc)" : "Filter by file name")
-      .on_click((_e, cx) => this.toggleFilter(cx))
-      .child(svg("mods/workspace-chrome/search.svg").size(14).flex_none());
+  // A button of the bottom bar.
+  barButton(id, icon, on, t) {
+    return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
+      .when(on, el => el.bg(t.raised).text_color(t.foreground))
+      .when(!on, el => el.text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)))
+      .child(svg(icon).size(14).flex_none());
   }
 
-  // The filter field, under the header.
-  filterField(t) {
-    return div().id("files-filter-row").flex_none().px(10).py(7).border_b(1).border_color(t.border)
+  // The bar at the bottom: the search button, its field while a search is on, the filter button.
+  bar(t) {
+    return h_flex().id("files-bar").h(40).flex_none().px(8).gap(6).items_center().border_t(1).border_color(t.border)
+      .child(this.barButton("files-search", "mods/workspace-chrome/search.svg", this.filtering, t)
+        .tooltip(this.filtering ? "Hide the search (Esc)" : "Search by file name")
+        .on_click((_e, cx) => this.toggleFilter(cx)))
+      .child(this.filtering ? this.searchField(t) : div().flex_1())
+      .child(this.filterSelect(t));
+  }
+
+  searchField(t) {
+    return div().id("files-search-row").flex_1().min_w(0)
       .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.toggleFilter(cx); } })
-      .child(div().id("files-filter-box").h(28).px(9).flex().items_center().rounded(7).border_1().border_color(this.typing ? t.accent : t.border)
+      .child(div().id("files-search-box").h(28).px(9).flex().items_center().rounded(7).border_1().border_color(this.typing ? t.accent : t.border)
         .cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(Input.new(this.input).h_full().text_size(12).text_color(t.foreground)));
+  }
+
+  // The filter button, marked while it isn't at its defaults, and its menu above it.
+  filterSelect(t) {
+    const changed = this.shown.deps || this.shown.caches || this.exts.size > 0;
+    const button = div().id("files-filter-trigger").relative()
+      .child(this.barButton("files-filter", "mods/clicker-files/filter.svg", this.filterOpen, t)
+        .when(changed, el => el.text_color(t.accent))
+        .tooltip(this.exts.size ? `Filter: only ${this.extNames().join(", ")}` : "Filter"));
+    return Popover.new("files-filters")
+      .anchor("bottom_right")
+      .open(this.filterOpen)
+      .on_open_change((open, cx) => { this.filterOpen = open; cx.notify(); })
+      .trigger(button)
+      .content(this.filterOpen ? this.filterMenu(t) : div());
+  }
+
+  extNames() {
+    return [...this.exts].sort().map(e => e || "no extension");
+  }
+
+  // The extensions of the files the panel has listed or found, the most frequent first, and those
+  // that are checked.
+  listedExts() {
+    const counts = new Map([...this.exts].map(e => [e, 0]));
+    const add = (name) => { const e = extOf(name); counts.set(e, (counts.get(e) ?? 0) + 1); };
+    for (const list of this.entries.values()) for (const e of list) if (!e.dir) add(e.name);
+    if (this.found?.context === this.context) for (const p of this.found.paths.slice(0, FOUND)) add(p);
+    return [...counts].sort(([a, n], [b, m]) => m - n || a.localeCompare(b)).slice(0, EXTENSIONS + this.exts.size).map(([e]) => e);
+  }
+
+  filterMenu(t) {
+    const item = (id, on, label, tip, onClick) => h_flex().id(id).h(28).px(8).gap(9).flex_none().items_center().rounded(7)
+      .cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => onClick(cx))
+      .child(div().size(15).flex_none().flex().items_center().justify_center().rounded(4).border_1().border_color(on ? t.accent : t.border)
+        .when(on, el => el.child(svg("mods/workspace-chrome/check.svg").size(11).flex_none().text_color(t.accent))))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(label))
+      .when(Boolean(tip), el => el.tooltip(tip));
+    const heading = (text) => div().flex_1().px(8).pt(4).pb(4).text_size(11).text_color(t.dim).child(text);
+    const kinds = Object.entries(KINDS).map(([kind, k]) => item(`filter-${kind}`, this.shown[kind], k.label,
+      `${k.names.slice(0, 8).join(", ")}, …${k.ignored.length ? ` (and ${k.ignored.join(", ")} if git ignores them)` : ""}`, cx => this.toggleKind(kind, cx)));
+    const exts = this.listedExts();
+    return v_flex().w(250).p(5).bg(t.popover).border(1).border_color(t.border).rounded(10).shadow_lg().text_size(12.8)
+      .child(heading("Show"))
+      .children(kinds)
+      .child(div().h(1).mx(8).my(4).bg(t.border))
+      .child(h_flex().items_center().child(heading("Only these extensions"))
+        .when(this.exts.size > 0, el => el.child(div().id("filter-ext-clear").flex_none().px(8).py(2).rounded(5).cursor_pointer().text_size(11).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => { this.exts = new Set(); this.filterChanged(cx); }).child("Clear"))))
+      .child(v_flex().id("filter-exts").max_h(260).overflow_y_scroll()
+        .children(exts.map(e => item(`filter-ext-${e}`, this.exts.has(e), e || "No extension", null, cx => this.toggleExt(e, cx))))
+        .when(!exts.length, el => el.child(div().px(8).py(4).text_size(12).text_color(t.dim).child("No files listed yet"))));
   }
 
   // How many agents (on that machine, in any space) have their pane's folder in each worktree.
@@ -1279,14 +1417,13 @@ export default class Files extends View {
         .child(div().font_semibold().child("Files"))
         .when(Boolean(this.file) || !tg.repo, el => el.child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.file ?? base(this.root))))
         .when(!this.file && Boolean(tg.repo), el => el.child(div().flex_1()).child(this.select(tg, t)))
-        .when(!this.file, el => el.child(this.filterButton(t)))
         .when(Boolean(kind), el => el.child(this.expandButton(t)))
         .when(HTML.test(this.file ?? ""), el => el.child(this.browserButton(t))))
-      .when(!this.file && this.filtering, el => el.child(this.filterField(t)))
       .when(!this.file && filter, el => el.child(v_flex().id("files-found").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.filtered(tg, t))))
       .when(!this.file && !filter, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading || waiting ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
+      .when(!this.file, el => el.child(this.bar(t)))
       // The panel always shows a markdown, mermaid or image file rendered; its source is in the larger view.
       .when(Boolean(kind), el => el.child(this.rendered(t, kind)))
       .when(Boolean(this.file) && !kind, el => el.child(this.sourceView(t)));

@@ -13,9 +13,12 @@ in the middle, a hidden Files and Changes panel on the right. It changes three p
 - **Files panel.**
   - Worktrees: by default the panel shows the git worktree of the pane you are in. A menu lets
     you pick another worktree of the same repository.
-  - Filter: a search button in the panel's header shows or hides a field. Type part of a file
-    name there and the panel shows only the files that match, from the whole worktree, closed
-    folders too. With a `*` the text is the whole name, as in `*.test.ts`.
+  - Search: a search button at the bottom of the panel shows or hides a field. Type part of a
+    file name there and the panel shows only the files that match, from the whole worktree,
+    closed folders too. With a `*` the text is the whole name, as in `*.test.ts`.
+  - Filter: a button beside it opens a menu of checkboxes. Dependencies (`node_modules`, …) and
+    Build caches (`__pycache__`, …) are unchecked at first, so those folders show without what
+    is in them. Other checkboxes show only the files with the extensions you pick.
   - Previews: Markdown files show rendered, with their Mermaid diagrams drawn and their images
     shown. Mermaid files show as the diagram. Image files show as the picture.
   - References: select lines in a file, and a button puts a reference to those lines into the
@@ -60,8 +63,8 @@ copied images there.
 
 ## Programs the mods run
 
-- `git`: to list the worktrees of a repository, to find files by name (`git ls-files`) and to
-  read its changed files (`git status`).
+- `git`: to list the worktrees of a repository, to find files by name (`git ls-files`), to see
+  which folders are ignored (`git check-ignore`) and to read its changed files (`git status`).
   The Files panel and Herdr's Changes panel use the same `git status` result. Neither panel
   runs `git status` while the Herdr window is in the background.
 - `sh`: to list the files in a folder.
