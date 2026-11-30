@@ -1,5 +1,5 @@
 // clicker-files: modified from Herdr's shipped `files` mod (herdrdev/herdr-app, Apache-2.0).
-// Changes: a worktree select, a preview that opens in a larger dialog with Preview/Markdown tabs,
+// Changes: a worktree select, a file name filter, a preview that opens in a larger dialog with Preview/Markdown tabs,
 // mermaid diagrams and images in the preview, image files shown as pictures.
 //
 // A lazy file browser for the focused pane's worktree, with bounded read-only previews.
@@ -10,6 +10,9 @@
 // another pane or that pane moves to another worktree; then it follows again.
 // The shown worktree is published as shared "clicker-files.worktree" for other mods.
 //
+// The header's search button shows a field that filters the files by name: git finds them in the
+// whole worktree (./search.js), closed folders too. Hiding the field ends the filter.
+//
 // Markdown and mermaid files (.mmd, .mermaid) always show rendered in the panel. The expand
 // button at the header's right opens the same file in a dialog (this mod again, with
 // `props().view`), which has the Preview | Markdown (Source) tabs. Mermaid diagrams (whole
@@ -19,11 +22,12 @@
 // Image files show as the picture, copied there the same way; the larger view shows it bigger
 // (and an SVG's source on a Source tab).
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, Popover, TextView } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, Input, InputState, Popover, TextView } from "gpui-base";
 import { spaces, panes, focused, agents, exec, readTextFile, watchFolder, theme, settings, window, home, appHome, checking, setShared, openOverlay, closeOverlay, props, notify, run } from "herdr";
 import * as fs from "fs/promises";
 import { splitMarkdown, hash } from "./blocks.js";
 import { fromBase64, imageSize } from "./media.js";
+import { FOUND, nameTest, parsePaths, searchArgs, treeRows } from "./search.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -210,8 +214,72 @@ export default class Files extends View {
     }
     // Cache files not written for a month go; one still needed is written again.
     if (!checking()) exec("find", [`${appHome()}/${CACHE}`, "-type", "f", "-mtime", "+30", "-delete"]).catch(() => {});
+    // The file name filter (see searchIfDue). `found` is the last answer: { context, query, paths,
+    // more, error, next }; `folded` the folders closed in it.
+    this.filtering = false; this.query = ""; this.typedAt = 0;
+    this.found = null; this.searching = null; this.searchAgain = false; this.folded = new Set();
+    this.input = InputState.new({ placeholder: "Filter by file name" });
+    this.input.on("change", (_e, cx) => {
+      const query = this.input.value().trim();
+      if (query === this.query) return;
+      this.query = query; this.typedAt = Date.now(); this.folded = new Set();
+      if (!query) this.found = null;
+      cx.notify();
+    });
+    this.input.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
+    this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
+    cx.timer.every(100, cx => this.searchIfDue(cx));
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
+  }
+
+  // Shows or hides the filter field. Hiding it ends the filter: the tree is back as it was.
+  toggleFilter(cx) {
+    this.filtering = !this.filtering;
+    if (this.filtering) {
+      // The field takes the keyboard once it is drawn.
+      cx.timer.after(50, () => { if (this.filtering && !this.file) this.input.focus(); });
+    } else {
+      this.leaveInput();
+      this.input.set_value("");
+      this.query = ""; this.found = null; this.folded = new Set();
+    }
+    cx.notify();
+  }
+
+  // Gives the keyboard back if the filter field has it, before the field goes away.
+  leaveInput() {
+    if (!this.typing) return;
+    this.typing = false;
+    this.input.blur();
+  }
+
+  // Runs the search the filter needs, from a timer: work started while drawing doesn't come back.
+  // It waits for a pause in typing, and one search runs at a time (a newer text follows it). A
+  // refresh asks for the same search again, sooner or later by how long the last one took.
+  searchIfDue(cx) {
+    // A file is open, so the field is not drawn: it must not keep the keyboard.
+    if (this.file) this.leaveInput();
+    const context = this.context, query = this.query;
+    if (!this.filtering || !query || !context?.cwd || this.searching === context || Date.now() < this.typedAt + 200) return;
+    const known = this.found?.context === context && this.found.query === query;
+    if (known && !(this.searchAgain && Date.now() >= this.found.next)) return;
+    if (!this.current(context) || !this.target().repo) return;
+    this.searching = context;
+    this.searchAgain = false;
+    cx.spawn(async cx => {
+      const started = Date.now();
+      let answer;
+      try {
+        const r = await exec("git", searchArgs(query), { cwd: context.cwd, on: context.on, timeout: 20000 });
+        if (r.code !== 0) throw new Error(r.stderr.trim() || "git could not list the files");
+        answer = parsePaths(r.stdout);
+      } catch (e) { answer = { paths: [], more: false, error: String(e?.message ?? e) }; }
+      if (this.searching === context) this.searching = null;
+      if (this.context !== context || !this.filtering || !this.query) return;
+      this.found = { ...answer, context, query, next: Date.now() + Math.min(60000, 5 * (Date.now() - started)) };
+      cx.notify();
+    });
   }
 
   // Refreshes when it's time, as the shipped panel does: after a save the watch saw (no sooner
@@ -418,6 +486,7 @@ export default class Files extends View {
         if (!this.current(context)) return;
         if (context.dirtyAt <= covered) context.dirtyAt = 0;
         this.marks = marks; this.error = null;
+        this.searchAgain = true; // the filter's files may have changed too
         // The open file follows its saves (an agent writing a doc): read again, rebuilt only if changed.
         if (this.file) await this.readFile(this.file, context, cx).catch(() => {});
       } catch (e) { if (this.current(context)) this.error = String(e); }
@@ -977,20 +1046,77 @@ export default class Files extends View {
     exec(cmd, args).catch(() => {});
   }
 
+  // One line of the tree: a folder (click: `toggle`) or a file (click: open it).
+  row({ name, path, dir, open, depth }, toggle, t) {
+    const mark = this.marks[`${this.root}/${path}`];
+    return h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
+      .on_click((_e, cx) => dir ? toggle(path, cx) : this.show(path, cx))
+      .child(dir ? svg(`mods/clicker-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
+      .child(svg(`mods/clicker-files/${dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
+      .child(div().flex_1().min_w(0).truncate().child(name))
+      .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark)));
+  }
+
   rows(prefix, depth, out, t) {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
-      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[`${this.root}/${path}`];
-      out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
-        .child(entry.dir ? svg(`mods/clicker-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
-        .child(svg(`mods/clicker-files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).truncate().child(entry.name))
-        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
+      out.push(this.row({ ...entry, path, open, depth }, (path, cx) => this.toggle(path, cx), t));
       if (entry.dir && open) this.rows(path, depth + 1, out, t);
     }
     return out;
+  }
+
+  // The filter's files: git's answer (the last one, until a newer one is in), or, outside a repo,
+  // those of the folders that are open. null: no answer for this folder yet.
+  foundFiles(tg) {
+    if (tg.repo) {
+      if (this.found?.context !== this.context) return null;
+      // git still lists a tracked file that was deleted.
+      return { ...this.found, paths: this.found.paths.filter(p => this.marks[`${this.root}/${p}`] !== "D") };
+    }
+    if (!this.entries.has("")) return null;
+    const match = nameTest(this.query), paths = [];
+    for (const [prefix, list] of this.entries) for (const e of list) {
+      if (e.dir || !match(e.name)) continue;
+      if (paths.length >= FOUND) return { paths, more: true };
+      paths.push(prefix ? `${prefix}/${e.name}` : e.name);
+    }
+    return { paths, more: false };
+  }
+
+  // The tree while a filter is on: only the files it found, in their folders, all open.
+  filtered(tg, t) {
+    const found = this.foundFiles(tg);
+    const note = (text) => div().p(8).text_size(11).text_color(t.dim).child(text);
+    if (!found) return [note(this.error || (tg.root === null ? "No folder" : "Searching…"))];
+    if (found.error) return [note(found.error)];
+    const fold = (path, cx) => { if (!this.folded.delete(path)) this.folded.add(path); cx.notify(); };
+    const out = treeRows(found.paths, this.folded).map(r => this.row(r, fold, t));
+    if (!out.length) out.push(note(tg.repo && found.query !== this.query ? "Searching…" : "No matching files"));
+    if (found.more) out.push(note(`Only the first ${FOUND} files are shown`));
+    if (!tg.repo) out.push(note("Not a git repository: only open folders are searched"));
+    return out;
+  }
+
+  // The panel header's search button: shows or hides the filter field.
+  filterButton(t) {
+    return div().id("files-filter").size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
+      .when(this.filtering, el => el.bg(t.raised).text_color(t.foreground))
+      .when(!this.filtering, el => el.text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)))
+      .tooltip(this.filtering ? "Hide the filter (Esc)" : "Filter by file name")
+      .on_click((_e, cx) => this.toggleFilter(cx))
+      .child(svg("mods/workspace-chrome/search.svg").size(14).flex_none());
+  }
+
+  // The filter field, under the header.
+  filterField(t) {
+    return div().id("files-filter-row").flex_none().px(10).py(7).border_b(1).border_color(t.border)
+      .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.toggleFilter(cx); } })
+      .child(div().id("files-filter-box").h(28).px(9).flex().items_center().rounded(7).border_1().border_color(this.typing ? t.accent : t.border)
+        .cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(Input.new(this.input).h_full().text_size(12).text_color(t.foreground)));
   }
 
   // How many agents (on that machine, in any space) have their pane's folder in each worktree.
@@ -1103,16 +1229,19 @@ export default class Files extends View {
     this.publish(tg);
     const t = theme();
     const waiting = tg.cwd && tg.root === undefined;
-    const kind = previewKind(this.file);
+    const kind = previewKind(this.file), filter = this.filtering && Boolean(this.query);
     return v_flex().id("files").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
         .child(div().font_semibold().child("Files"))
         .when(Boolean(this.file) || !tg.repo, el => el.child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.file ?? base(this.root))))
         .when(!this.file && Boolean(tg.repo), el => el.child(div().flex_1()).child(this.select(tg, t)))
+        .when(!this.file, el => el.child(this.filterButton(t)))
         .when(Boolean(kind), el => el.child(this.expandButton(t)))
         .when(HTML.test(this.file ?? ""), el => el.child(this.browserButton(t))))
-      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
+      .when(!this.file && this.filtering, el => el.child(this.filterField(t)))
+      .when(!this.file && filter, el => el.child(v_flex().id("files-found").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.filtered(tg, t))))
+      .when(!this.file && !filter, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading || waiting ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       // The panel always shows a markdown, mermaid or image file rendered; its source is in the larger view.

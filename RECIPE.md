@@ -74,6 +74,16 @@ machine every second and copies new text here (`mods/clicker-spaces/clipboard.js
   A picked worktree shows a pin and holds until focus moves to another pane or that pane
   moves to another worktree. The shown worktree is published as shared
   `clicker-files.worktree` (`{ space, on, root, picked }`).
+- *Filter.* The header's search button shows a field under the header, and hides it again; the
+  field takes the keyboard when it shows. Esc in it hides it too. Hiding it clears the filter
+  and the tree is back as it was. The text matches anywhere in the file's name (not in its
+  folders), upper and lower case alike; with a `*` it is the whole name (`*.test.ts`). 200 ms
+  after the last key, git finds the files in the whole shown worktree on its machine: tracked
+  and new ones, not those `.gitignore` leaves out. They show in their folders, all open (a click
+  closes one); a folder that holds only one folder shares its row (`src/main/kotlin`). At most
+  500 files show. The search runs again after the panel refreshes, less often when it is slow.
+  The filter stays while a file is open and when the panel moves to another worktree. Outside a
+  git repo only the open folders are searched.
 - *Preview.* Markdown (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`, `.mdx`) and Mermaid
   (`.mmd`, `.mermaid`) files always show rendered in the panel. An expand button at the
   header's right end opens the file in a dialog (82% × 86% of the window; Esc or × closes
@@ -129,9 +139,10 @@ machine every second and copies new text here (`mods/clicker-spaces/clipboard.js
   `shared`/`setShared`, `setAgentOrder`, `layout`, `window`, `run` (`pane.focus`,
   `layout.resize`, `terminal.pin`, …), `exec`, `readTextFile`, `watchFolder`,
   `openOverlay`/`closeOverlay`, `appHome`, `home`, `checking`. `gpui-base`: `HoverCard`
-  (the space card), `Popover` (the worktree select), `TextView` (Markdown), `Editor`
+  (the space card), `Popover` (the worktree select), `Input` (the file name filter), `TextView` (Markdown), `Editor`
   (source). `fs/promises` for the cache.
-- Programs: `git` (`rev-parse`, `worktree list --porcelain -z`, `status`: one scan per repo,
+- Programs: `git` (`rev-parse`, `worktree list --porcelain -z`, `ls-files` with an
+  `:(icase,glob)` pathspec for the filter (`search.js`), `status`: one scan per repo,
   shared with the Changes panel as in the shipped `files` mod; it waits longer after a slow
   scan and stops while the window isn't in front), `sh` (folder
   listing, as shipped), `find` (when the panel starts, removes cache files not written for
