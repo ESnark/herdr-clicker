@@ -200,7 +200,7 @@ export default class Files extends View {
     // The markdown tab last chosen, kept across restarts; Preview by default.
     try { this.mdMode = localStorage.getItem("md-mode") === "markdown" ? "markdown" : "preview"; } catch { this.mdMode = "preview"; }
     // The filter menu: which kinds of folder show (kept across restarts), and the extensions
-    // checked (none: every file), kept for each worktree.
+    // checked (none: every file), kept for each space.
     this.shown = { deps: false, caches: false };
     try { const kept = JSON.parse(localStorage.getItem("shown") ?? "{}"); for (const k of Object.keys(this.shown)) this.shown[k] = kept?.[k] === true; } catch {}
     this.exts = new Set();
@@ -235,6 +235,9 @@ export default class Files extends View {
     this.filtering = false; this.query = ""; this.typedAt = 0;
     this.found = null; this.searchAgain = false; this.searchNext = 0; this.folded = new Set();
     this.answers = { context: null, list: [], running: new Set() };
+    // Each space has a search and extensions of its own, for all its worktrees: `searches` keeps
+    // those not shown, and `searchSpace` says whose are shown.
+    this.searches = new Map(); this.searchSpace = undefined; this.syncInput = false;
     this.input = InputState.new({ placeholder: "Search by file name" });
     this.input.on("change", (_e, cx) => {
       const query = this.input.value().trim();
@@ -260,6 +263,22 @@ export default class Files extends View {
       this.answers = { context: null, list: [], running: new Set() };
     }
     cx.notify();
+  }
+
+  // The panel moved to another space: puts this one's search and extensions away and takes that
+  // one's. The field's text follows from the timer (syncInput), as this may run while drawing.
+  swapSearch(space) {
+    if (space === this.searchSpace) return;
+    const first = this.searchSpace === undefined;
+    if (!first) this.searches.set(this.searchSpace, { filtering: this.filtering, query: this.query, folded: this.folded, exts: this.exts });
+    this.searchSpace = space;
+    if (first) return;
+    const kept = this.searches.get(space);
+    this.filtering = kept?.filtering ?? false; this.query = kept?.query ?? "";
+    this.folded = kept?.folded ?? new Set(); this.exts = kept?.exts ?? new Set();
+    this.found = null; this.typedAt = 0; this.syncInput = true;
+    // Git's answers were for the old extensions.
+    this.answers = { context: null, list: [], running: new Set() };
   }
 
   // Gives the keyboard back if the search field has it, before the field goes away.
@@ -293,8 +312,12 @@ export default class Files extends View {
   // search again after a refresh, sooner or later by how long the last one took. From a timer:
   // work started while drawing doesn't come back.
   searchIfDue(cx) {
-    // A file is open, so the field is not drawn: it must not keep the keyboard.
-    if (this.file) this.leaveInput();
+    if (this.syncInput) {
+      this.syncInput = false;
+      if (this.input.value().trim() !== this.query) this.input.set_value(this.query);
+    }
+    // While a file is open or no search is on, the field is not drawn: it must not keep the keyboard.
+    if (this.file || !this.filtering) this.leaveInput();
     if (!this.filtering || !this.query || Date.now() < this.typedAt + TYPING) return;
     const known = this.found?.context === this.context && this.found.query === this.query;
     if (!known || (this.searchAgain && Date.now() >= this.searchNext)) this.search(cx, known);
@@ -526,14 +549,14 @@ export default class Files extends View {
     if (tg.cwd) this.ask(tg.on, tg.cwd, cx);
     const root = tg.root ?? null, on = tg.on, next = this.key(tg);
     const visiting = next !== this.context?.key;
+    this.swapSearch(tg.space ?? null);
     if (visiting) {
       if (this.context) {
-        this.saved.set(this.context.key, { folders: this.folders, file: this.file, exts: this.exts });
+        this.saved.set(this.context.key, { folders: this.folders, file: this.file });
         this.context.watch?.pending?.cancel();
       }
       const saved = this.saved.get(next);
       this.context = { key: next, cwd: root, on, dirtyAt: 0 }; this.root = root; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
-      this.exts = new Set(saved?.exts);
       this.pending = new Set(); this.marks = {}; this.show(null); this.error = null; this.limited = false;
       this.loading = false;
       if (saved?.file) this.show(saved.file, cx);

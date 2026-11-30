@@ -85,18 +85,20 @@ machine every second and copies new text here (`mods/clicker-spaces/clipboard.js
   text searched before shows its answer again. The files found show in their folders, all open (a click
   closes one); a folder that holds only one folder shares its row (`src/main/kotlin`). At most
   500 files show. The search runs again after the panel refreshes, less often when it is slow.
-  The search stays while a file is open and when the panel moves to another worktree. Outside a
-  git repo only the open folders are searched.
+  The search stays while a file is open and when the panel moves to another worktree of the
+  space. Each space has a search of its own, until Herdr restarts. Outside a git repo only the
+  open folders are searched.
 - *Filter.* The bar's filter button, at its right, opens a menu of checkboxes above it. The
   button is blue while the filter isn't at its defaults.
   - **Show**: **Dependencies** (`node_modules`, `.venv`, `Pods`, …) and **Build caches**
     (`__pycache__`, `.gradle`, `.turbo`, `.next`, …), both unchecked at first; the choice is
-    kept across restarts. `filter.js` has the names. `vendor` (Dependencies) and `dist`,
+    the same in every space and kept across restarts. `filter.js` has the names. `vendor` (Dependencies) and `dist`,
     `build`, `target`, `out`, `coverage`, `.build`, `.cache` (Build caches) count only when git
     ignores the folder (`git check-ignore`, remembered for a minute): people also keep source
     under those names. A hidden folder keeps its row; open, it says "Hidden by filter".
   - **Only these extensions**: the extensions of the files listed or found so far. None checked
-    shows every file; folders always show. Kept for each worktree until Herdr restarts.
+    shows every file; folders always show. Kept for each space, for all its worktrees, until
+    Herdr restarts.
   - Hidden folders are not listed and not searched, and the search takes only the checked
     extensions. A change that is only inside hidden folders doesn't refresh the panel (the poll
     every 10 s still does). `git status` runs unfiltered: the Changes panel shares it.
