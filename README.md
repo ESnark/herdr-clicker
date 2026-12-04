@@ -30,7 +30,8 @@ Herdr can show panes that run on another computer through SSH. A program in such
 copies to the clipboard of that computer, so you can't paste the text here. Clicker reads the
 clipboard of the computer that the focused pane runs on, every second, and copies new text
 here. It does this while the Herdr window is in front, and for 15 seconds after you switch to
-another app. Text over 1 MiB stays on the other computer.
+another app. Text over 1 MiB stays on the other computer. A Windows computer needs Git for
+Windows for this.
 
 See [RECIPE.md](RECIPE.md) for what it looks like, how it behaves and how it is built.
 
@@ -71,7 +72,9 @@ copied images there.
 - `find`: to delete cache files that were not used for 30 days.
 - `base64`: to copy images from another machine. An image there comes over as base64 text.
 - `pbpaste` (macOS), `wl-paste` or `xclip` (Linux), `cksum`: on another machine, to read its
-  clipboard. The text comes over only when its checksum changed.
+  clipboard. The text comes over only when its checksum changed. Windows has no `sh`, so on a
+  Windows machine the `sh` of Git for Windows reads its `/dev/clipboard` (`git --exec-path`
+  tells where Git is).
 
 Opening a Markdown file never uses the network. An image on the web shows as a link that
 opens in your browser.

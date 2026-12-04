@@ -64,6 +64,10 @@ machine every second and copies new text here (`mods/clicker-spaces/clipboard.js
 - The other machine sends only a checksum (`cksum`) unless the text changed.
 - On a machine with a desktop, text copied at that desktop comes over too, while a pane on
   that machine has the focus.
+- Windows has no `sh`. When `sh` is not found there, the mod asks `git --exec-path` where Git
+  for Windows is and runs its `usr\bin\sh.exe`, which reads the Windows clipboard from
+  `/dev/clipboard`. CRLF line ends come over as LF. A Windows machine without Git is asked
+  again after a minute.
 
 **Files panel.**
 - *Worktrees.* In a git repo the header shows a select with the shown worktree's branch.
@@ -167,7 +171,8 @@ machine every second and copies new text here (`mods/clicker-spaces/clipboard.js
   30 days), `base64` (images on
   another machine, up to 512 KB), `open` / `xdg-open` (`mailto` links), `pbpaste` /
   `wl-paste` / `xclip` and `cksum` (the clipboard of another machine; with `xclip`, a missing
-  `DISPLAY` is taken as `:0` and `XAUTHORITY` is looked for).
+  `DISPLAY` is taken as `:0` and `XAUTHORITY` is looked for; on Windows, Git for Windows'
+  `sh.exe` with `/dev/clipboard`, found through `git --exec-path`).
 - Diagrams: `mods/clicker-files/vendor/beautiful-mermaid.js`, beautiful-mermaid 1.1.3 with
   elkjs and entities bundled into one ES module by bun and patched for the mod runtime
   (the patches are listed at its top). `mermaid.js` loads it on the first diagram (about a
