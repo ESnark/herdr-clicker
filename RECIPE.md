@@ -123,10 +123,14 @@ and the sidebar can start hidden.
   - Hidden folders are not listed and not searched, and the search takes only the checked
     extensions. A change that is only inside hidden folders doesn't refresh the panel (the poll
     every 10 s still does). `git status` runs unfiltered: the Changes panel shares it.
+- *Larger view.* When a file is open, an expand button at the header's right end opens it in
+  a dialog (82% × 86% of the window; Esc or × closes it). Every file gets it, except one with
+  no text to show (binary or unreadable). A code or text file shows its source there, with line
+  numbers and colors. Markdown, Mermaid and image files show as below. The dialog keeps the
+  worktree it was opened with, and reads the file again when it is saved.
 - *Preview.* Markdown (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`, `.mdx`) and Mermaid
-  (`.mmd`, `.mermaid`) files always show rendered in the panel. An expand button at the
-  header's right end opens the file in a dialog (82% × 86% of the window; Esc or × closes
-  it) with **Preview | Markdown** (Source for Mermaid) tabs; the pick is remembered. The
+  (`.mmd`, `.mermaid`) files always show rendered in the panel. In the larger view they have
+  **Preview | Markdown** (Source for Mermaid) tabs; the pick is remembered. The
   preview renders the Markdown, draws every
   ```` ```mermaid ```` / `~~~mermaid` block (any indent, also inside lists) as a diagram,
   and shows lines holding only images (`![a](src)`, `[![a](src)](href)`, `<img>` in plain
@@ -142,8 +146,8 @@ and the sidebar can start hidden.
   another click fits it again. A bar below gives its size in pixels, format, file size and
   scale. A local image shows its new version a moment after it is saved; on another
   machine, open it again.
-- *Reference to an agent.* Selecting lines in a source view (a code file, or the larger
-  view's Markdown tab) and letting go of the mouse shows a floating button beside the pointer,
+- *Reference to an agent.* Selecting lines in a source view (a code file in the panel or
+  the larger view, or the larger view's Markdown or Source tab) and letting go of the mouse shows a floating button beside the pointer,
   such as **L10-20 → Claude Code**, when the focused pane runs an agent on the file's machine.
   A new press, a scroll, a tab switch or a reload of the file takes it away. Clicking it puts
   a reference to those lines into that agent's input without sending it. Claude Code gets
@@ -155,7 +159,7 @@ and the sidebar can start hidden.
   `terminal.paste` puts it in, and after 400 ms the clipboard gets its text back (non-text
   contents are not kept). The larger view closes after it.
 - *HTML.* `.html`, `.htm` and `.xhtml` files show their source, with a browser button at the
-  header's right end. A file on this computer opens where it is, so the CSS, scripts and
+  header's right end, in the panel and in the larger view. A file on this computer opens where it is, so the CSS, scripts and
   images it links load too. A file on another machine is copied into
   `mods/clicker-files-cache/` and the copy opens: files it links by relative path are not
   copied, so a page that needs them shows without them.

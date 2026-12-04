@@ -23,6 +23,8 @@ Clicker too. Clicker changes three parts of the layout:
     is in them. Other checkboxes show only the files with the extensions you pick.
   - Previews: Markdown files show rendered, with their Mermaid diagrams drawn and their images
     shown. Mermaid files show as the diagram. Image files show as the picture.
+  - Larger view: a button opens the shown file in a large dialog. This works for every file
+    that has text or a picture to show, code files too.
   - References: select lines in a file, and a button puts a reference to those lines into the
     input of the agent in the focused pane.
   - HTML files: a button opens the file in your web browser.

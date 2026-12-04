@@ -1,5 +1,5 @@
 // clicker-files: modified from Herdr's shipped `files` mod (herdrdev/herdr-app, Apache-2.0).
-// Changes: a worktree select, a file name search and filters, a preview that opens in a larger dialog with Preview/Markdown tabs,
+// Changes: a worktree select, a file name search and filters, a larger dialog for any file (with Preview/Markdown tabs for a preview),
 // mermaid diagrams and images in the preview, image files shown as pictures.
 //
 // A lazy file browser for the focused pane's worktree, with bounded read-only previews.
@@ -17,8 +17,9 @@
 // what is in it is not listed, searched or followed.
 //
 // Markdown and mermaid files (.mmd, .mermaid) always show rendered in the panel. The expand
-// button at the header's right opens the same file in a dialog (this mod again, with
-// `props().view`), which has the Preview | Markdown (Source) tabs. Mermaid diagrams (whole
+// button at the header's right opens the shown file, of any kind, in a dialog (this mod again,
+// with `props().view`). There markdown and mermaid have the Preview | Markdown (Source) tabs;
+// other text files show their source. Mermaid diagrams (whole
 // files and ```mermaid blocks) are drawn by ./mermaid.js without a browser; images on lines
 // of their own are copied into mods/clicker-files-cache/ (the app draws images from its own
 // folder only).
@@ -946,7 +947,8 @@ export default class Files extends View {
       .child(svg("mods/clicker-files/external.svg").size(14).flex_none());
   }
 
-  // The panel header's expand button: opens the shown file in the larger view.
+  // The panel header's expand button: opens the shown file in the larger view, whatever its
+  // kind. Not for a file that has no text to show (binary, unreadable).
   expandButton(t) {
     return div().id("files-expand").size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
       .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -1402,8 +1404,9 @@ export default class Files extends View {
       .content(this.menu(tg, t));
   }
 
-  // The larger view: the file's path, the Preview | Markdown tabs and a close button over
-  // the preview or the source. Links to other files open here too.
+  // The larger view: the file's path, the Preview | Markdown tabs, a browser button for an
+  // HTML file and a close button over the preview or the source. Links to other files open
+  // here too.
   renderView(t) {
     const kind = previewKind(this.file);
     // Markdown, mermaid and SVG have Preview | Markdown (Source) tabs; other images only the picture.
@@ -1414,6 +1417,7 @@ export default class Files extends View {
         .child(svg("mods/clicker-files/file.svg").size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().font_medium().child(this.file ?? ""))
         .when(tabs, el => el.child(this.mdTabs(t, kind)))
+        .when(HTML.test(this.file ?? ""), el => el.child(this.browserButton(t)))
         .child(div().id("files-view-close").size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
           .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
           .tooltip("Close (Esc)")
@@ -1448,7 +1452,7 @@ export default class Files extends View {
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
         .when(Boolean(this.file) || !tg.repo, el => el.child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? base(this.root))))
         .when(!this.file && Boolean(tg.repo), el => el.child(div().flex_1()).child(this.select(tg, t)))
-        .when(Boolean(kind), el => el.child(this.expandButton(t)))
+        .when(Boolean(this.file) && !this.fileError, el => el.child(this.expandButton(t)))
         .when(HTML.test(this.file ?? ""), el => el.child(this.browserButton(t))))
       .when(!this.file && filter, el => el.child(v_flex().id("files-found").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.filtered(tg, t))))
       .when(!this.file && !filter, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
