@@ -136,6 +136,8 @@ const diagramKey = (source, c) => hash(`${source}\u0000${c.bg}\u0000${c.fg}\u000
 // A folder on a machine, as a map key.
 const spot = (on, path) => JSON.stringify([on ?? null, path]);
 // `path` is the folder `dir` or inside it.
+// A path under a root that may end in "/" (the file system's root, "C:/"): one slash between.
+const under = (root, path) => `${String(root).endsWith("/") ? root : root + "/"}${path}`;
 const inside = (path, dir) => Boolean(path && dir) && (path === dir || path.startsWith(dir.endsWith("/") ? dir : dir + "/"));
 const base = (path) => (path ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
 // The worktree that holds `path`: the deepest one (a worktree can sit inside the main checkout).
@@ -173,7 +175,7 @@ async function directory(path, on) {
     const result = JSON.parse(r.stdout || "[]");
     return Array.isArray(result) ? result : [result];
   };
-  if (!on && window()?.platform === "windows") return windowsDirectory();
+  if (!on && window()?.platform === "windows" && !settings()?.wsl) return windowsDirectory();
   const script = 'n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$1"';
   let r;
   try { r = await exec("sh", ["-c", script, "files", path], { on }); }
@@ -365,7 +367,7 @@ export default class Files extends View {
   unseen(abs, root) {
     if (!inside(abs, root) || abs === root) return false;
     const path = abs.slice(root.endsWith("/") ? root.length : root.length + 1), folder = this.hidden(path);
-    if (!folder || (this.file && inside(`${root}/${this.file}`, abs))) return false;
+    if (!folder || (this.file && inside(under(root, this.file), abs))) return false;
     if (path !== folder) return true;
     const cut = folder.lastIndexOf("/"), list = this.entries.get(cut < 0 ? "" : folder.slice(0, cut));
     return !list || list.some(e => e.name === folder.slice(cut + 1));
@@ -520,7 +522,7 @@ export default class Files extends View {
 
   async loadFolder(path, context) {
     const { on, cwd: root } = context;
-    const entries = await directory(path ? `${root}/${path}` : root, on);
+    const entries = await directory(path ? under(root, path) : root, on);
     await this.checkIgnored(path, entries, context);
     if (!this.current(context) || (path && (!this.folders.has(path) || this.hidden(path)))) return;
     const used = [...this.entries.entries()].filter(([p]) => p !== path).reduce((n, [, e]) => n + e.length, 0);
@@ -610,7 +612,7 @@ export default class Files extends View {
           if (request.urgent && request.after > started) context.catchUp = true;
           if (status?.code === 0) for (const entry of status.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) {
             const xy = entry.slice(0, 2);
-            marks[`${repo}/${entry.slice(3)}`] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
+            marks[under(repo, entry.slice(3))] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
           }
         } else {
           context.watchAt = Date.now();
@@ -789,7 +791,7 @@ export default class Files extends View {
     if (/^(https?:)?\/\//i.test(it.src) || /^[a-z][a-z0-9+.-]*:/i.test(it.src)) return null;
     const rel = this.resolveLink(it.src);
     if (!rel) return null;
-    const abs = `${this.root}/${rel}`;
+    const abs = under(this.root, rel);
     return { abs, key: spot(this.on, abs) };
   }
 
@@ -835,7 +837,7 @@ export default class Files extends View {
   // range goes inside the quotes.
   // Others get `"a b/c.md":10-20`. A path holding a `"` can't be quoted and stays as it is.
   referText(agent, cwd, lines) {
-    const abs = `${this.root}/${this.file}`;
+    const abs = under(this.root, this.file);
     const dir = (cwd ?? "").replace(/\/+$/, "");
     const path = dir && inside(abs, dir) && abs !== dir ? abs.slice(dir.length + 1) : abs;
     const span = !lines ? "" : lines.start === lines.end ? `${lines.start}` : `${lines.start}-${lines.end}`;
@@ -928,7 +930,7 @@ export default class Files extends View {
       .on_click((_e, cx) => {
         const file = this.file, root = this.root, on = this.on;
         if (!file || !root) return;
-        const abs = `${root}/${file}`;
+        const abs = under(root, file);
         if (!on) { this.openExternal(abs, cx); return; }
         cx.spawn(async cx => {
           try {
@@ -1091,7 +1093,7 @@ export default class Files extends View {
   // An image file: fitted to the panel, never enlarged. When it doesn't fit, a click shows it
   // at its own size (scrolling) and another fits it again. Its size and format below.
   imageView(t) {
-    const p = this.pictures.get(spot(this.on, `${this.root}/${this.file}`));
+    const p = this.pictures.get(spot(this.on, under(this.root, this.file)));
     const note = (text, color) => div().p(12).text_size(12).text_color(color ?? t.dim).child(text);
     if (!p) return note(this.fileError || "Loading image…");
     if (p.state === "error") return note(`Image not shown: ${p.error}`, t.blocked);
@@ -1184,7 +1186,7 @@ export default class Files extends View {
 
   // One line of the tree: a folder (click: `toggle`) or a file (click: open it).
   row({ name, path, dir, open, depth }, toggle, t) {
-    const mark = this.marks[`${this.root}/${path}`];
+    const mark = this.marks[under(this.root, path)];
     return h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
       .on_click((_e, cx) => dir ? toggle(path, cx) : this.show(path, cx))
       .child(dir ? svg(`mods/clicker-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
@@ -1215,7 +1217,7 @@ export default class Files extends View {
       // git still lists a tracked file that was deleted.
       const paths = [];
       for (const p of this.found.paths) {
-        if (this.marks[`${this.root}/${p}`] === "D") continue;
+        if (this.marks[under(this.root, p)] === "D") continue;
         if (paths.length >= FOUND) return { ...this.found, paths, more: true };
         paths.push(p);
       }
@@ -1434,11 +1436,17 @@ export default class Files extends View {
     const t = theme();
     const waiting = tg.cwd && tg.root === undefined;
     const kind = previewKind(this.file), filter = this.filtering && Boolean(this.query);
-    return v_flex().id("files").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
-      .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
+    // `bare` (the layout's props): no frame of its own, so the layout's surface shows through,
+    // and a 32 pt header without a line under it, as Herdr's own Files panel does.
+    const bare = props()?.bare === true;
+    return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+      .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
+      .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
+        .when(bare, el => el.text_size(12.5))
+        .when(!bare, el => el.border_b(1).border_color(t.border))
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
-        .child(div().font_semibold().child("Files"))
-        .when(Boolean(this.file) || !tg.repo, el => el.child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.file ?? base(this.root))))
+        .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
+        .when(Boolean(this.file) || !tg.repo, el => el.child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? base(this.root))))
         .when(!this.file && Boolean(tg.repo), el => el.child(div().flex_1()).child(this.select(tg, t)))
         .when(Boolean(kind), el => el.child(this.expandButton(t)))
         .when(HTML.test(this.file ?? ""), el => el.child(this.browserButton(t))))

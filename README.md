@@ -1,8 +1,10 @@
 # herdr-clicker
 
 Clicker is a layout for the [Herdr](https://github.com/herdrdev/herdr-app) desktop app. It
-keeps the arrangement of Herdr's own `main` layout: spaces and agents on the left, your panes
-in the middle, a hidden Files and Changes panel on the right. It changes three parts of it:
+is Herdr's own `main` layout, with the look that Herdr 0.1.19 brought: spaces and agents on
+the left, your panes in the middle, a hidden Files and Changes panel on the right. Herdr's
+choices under Settings › Look (pane gaps, the sidebar button, space marks, helpers) work in
+Clicker too. Clicker changes three parts of the layout:
 
 - **Agents list.** By default it shows only the agents of the space you are in. (Herdr calls
   a workspace a "space".) The sort menu still offers Herdr's own views.
@@ -31,16 +33,18 @@ copies to the clipboard of that computer, so you can't paste the text here. Clic
 clipboard of the computer that the focused pane runs on, every second, and copies new text
 here. It does this while the Herdr window is in front, and for 15 seconds after you switch to
 another app. Text over 1 MiB stays on the other computer. A Windows computer needs Git for
-Windows for this.
+Windows for this. This also works while the sidebar is hidden.
 
 See [RECIPE.md](RECIPE.md) for what it looks like, how it behaves and how it is built.
 
 ## Herdr version
 
-Clicker's three mods are copies of Herdr's shipped `agents`, `spaces` and `files` mods, with
-the changes above. They match Herdr 0.1.18. The `cloned_from` field in each `mod.json` gives
-the version. When a new Herdr version changes its shipped mods, make the same changes to
-these copies by hand.
+The layout is a copy of Herdr's `main` layout. Two mods are copies of Herdr's shipped mods,
+with the changes above: `clicker-side` of `sheet-side` (the sidebar), and `clicker-files` of
+`files`. They match Herdr 0.1.20. The `cloned_from` field in the layout and in each
+`mod.json` gives the version. When a new Herdr version changes its `main` layout or these
+mods, make the same changes to the copies by hand. The third mod, `clicker-clipboard`, is
+Clicker's own.
 
 ## Install
 
@@ -48,13 +52,16 @@ Copy the layout and its mods into Herdr's folder, then switch to the layout:
 
 ```sh
 cp layouts/clicker.json ~/.config/herdr-app/layouts/
-cp -R mods/clicker-agents mods/clicker-spaces mods/clicker-files ~/.config/herdr-app/mods/
+cp -R mods/clicker-side mods/clicker-files mods/clicker-clipboard ~/.config/herdr-app/mods/
 herdr-app do layout.switch '{"name":"clicker"}'
 ```
 
 To update, pull this repository and run the same `cp` commands. Herdr reloads a mod as soon
 as its files change. The Clicker panels then start again from the beginning: for example, the
 Files panel closes the file it showed.
+
+Clicker for Herdr 0.1.18 and older used `clicker-spaces` and `clicker-agents`. The layout no
+longer uses them, so you can delete those two folders in `~/.config/herdr-app/mods/`.
 
 Herdr's `ctrl-shift-l` key moves to your next layout, so it also takes you away from Clicker.
 

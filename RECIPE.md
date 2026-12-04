@@ -1,6 +1,6 @@
 # Clicker
 
-Herdr's default window, tuned for working one workspace at a time. The Agents list shows
+Herdr's default window (the look of Herdr 0.1.19), tuned for working one workspace at a time. The Agents list shows
 only the selected space's agents by default. Resting the pointer on a space shows a card of
 that space's agents beside it, so another space's agent is one click away. The Files panel
 follows the focused pane into whatever git worktree it is in, lets you pick any worktree of
@@ -9,36 +9,48 @@ files.
 
 ## What you see
 
-Left to right, then top to bottom:
+Left to right, then top to bottom, as in Herdr's `main` layout:
 
 - **Sidebar**, 268 px (44–480, drag its edge), theme `chrome` background. Below 160 px
-  its lists draw a compact rail; the fold toggle sets 44 px (76 on macOS):
-  - Brand bar, 46 px, drags the window (shipped `workspace-chrome`).
-  - **Spaces** (`clicker-spaces`) and **Agents** (`clicker-agents`), sharing the rest
-    equally (weight 1 each, at least 90 px); the line between them drags.
-  - Footer, 69 px (shipped `workspace-chrome` with `{ "footer": true }`).
+  its parts draw a compact rail. Its button folds it to a rail (44 px, 76 on macOS) or hides
+  it, as Settings › Look › Sidebar button says:
+  - Top, 46 px, drags the window: a "Search or run" field (the command palette; on macOS it
+    sits in the Spaces part, under the window buttons) and the sidebar button.
+  - **Spaces** and **Agents** (`clicker-side`), sharing the rest equally (weight 1 each, at
+    least 90 px). The Spaces heading has a New space button.
+  - Footer, 32 px: the machine menu (go to a machine's space, add or manage machines) and
+    Settings, with a dot when an update is ready.
 - **Work column**, the rest of the width:
-  - Tab bar, 42 px, drags the window (shipped `tabs`; its Files and Changes buttons, for
-    the panels turned on in Herdr's welcome, open the right panel).
-  - Work body, 8 px padding and gap: the shown tab's panes as cards (radius 10, 1 px
-    `border`, 1 px `accent` border on the focused pane, framed even when alone), each with
-    a 30 px header on top (shipped `pane`). On the right, a hidden panel, 368 px
-    (280–900): a stack of **Files** (`clicker-files`) and **Changes** (shipped `changes`).
-  - Status bar, 28 px (shipped `workspace-status`).
+  - Tab bar, 46 px, drags the window (shipped `sheet-tabs`). A tab takes the color of the
+    program in it. Its Files and Changes buttons, for the panels turned on in Herdr's
+    welcome, open the right panel, and each space remembers which one was open.
+  - The sheet: the shown tab's panes, 1 px apart, each with a 32 px header (shipped
+    `sheet-pane`: the program, its folder and git branch). Panes you are not in are veiled
+    15%. On the right, a hidden panel, 368 px (280–900): a stack of **Files**
+    (`clicker-files`) and **Changes** (shipped `changes`), both `bare`.
+  - 8 px margins at the right and the bottom. The bottom strip holds `clicker-clipboard`,
+    which draws nothing.
 
-No look of its own: theme, fonts and colors come from the person's settings.
+There is no status bar: the Agents heading counts the agents. Settings › Look has the
+layout's options, saved in `settings.json` under `layouts.clicker`: Pane gaps (off, 4, 8,
+12), Sidebar button (fold to a rail or hide), Space marks (color dots or letters), Helpers
+(shown or folded at first). No look of its own: theme, fonts and colors come from the
+person's settings.
 
 ## How it behaves
 
 Agent statuses look as in Herdr everywhere: `working` a spinner, `blocked` a red
 "Needs you" pill, `done` a dot, `idle` a ring.
 
-**Agents list.** The sort button at its top right opens a menu: **Selected workspace**
-(the default), Priority, Grouped by space. The pick is kept in shared
-`clicker-agents.sort`. Selected workspace lists only the shown space's agents, under one
-header with the space's name; with none it says "No agents in <space>.". Switching spaces
-switches the list. Everything else is the shipped list: pins, sub-agent trees, folding,
-times since the last change, `agent.next` / `agent.prev` order.
+**Agents list.** The sort button at the right of its heading opens a menu of this mod's
+own: **Selected workspace** (the default), Priority, Grouped by space. The pick is kept in
+shared `clicker-agents.sort`, so Herdr's layout keeps its own. Selected workspace lists only
+the shown space's agents, as Grouped by space draws them, under one header with the space's
+name; when only other spaces have agents it says "No agents in <space>.". Switching spaces
+switches the list. The heading counts all agents and, unless the sort is Priority, says how
+many in all spaces need you. Everything else is Herdr's list: pins, helpers (folds kept for
+each agent), times since the last change, and the order for `agent.next`, `agent.prev` and
+`agent.select` (the shown agents first).
 
 **Spaces list.** Resting the pointer 300 ms on a space that has agents opens a card to
 the right of its row (in the folded rail, clear of the rail). It lists that space's
@@ -49,13 +61,16 @@ pointer can cross the gap. Spaces without agents get no card. Past 320 px the li
 Each row also ends with one mark per agent that needs attention, at most 5: a red `!` for
 one waiting on you, a blue dot for one that finished while you weren't looking, a spinner for
 one working. Agents you have already looked at get none. The most urgent come first, so past
-5 the spinners drop first. The folded rail keeps its single dot.
+5 the spinners drop first. The folded rail keeps its single dot; there a space with agents
+names itself in its card, not in a tooltip.
 
 **Clipboard from another machine.** A program in a pane on another machine copies to that
 machine's clipboard: Herdr's terminals there have no `SSH_CONNECTION`, so it doesn't know it
 is far away. Herdr passes OSC 52 from those terminals to this clipboard, but only some
-programs send it. So the Spaces mod (always shown) reads the clipboard of the focused pane's
-machine every second and copies new text here (`mods/clicker-spaces/clipboard.js`).
+programs send it. So `clicker-clipboard` reads the clipboard of the focused pane's machine
+every second and copies new text here (`mods/clicker-clipboard/clipboard.js`). Its block is
+the strip under the panes, which always shows: a mod starts the first time its block shows,
+and the sidebar can start hidden.
 - Only changes it sees are copied. The first read, and the first read after focus moves to
   another machine or after a pause, only note what is there.
 - It reads while the window is in front, and for 15 s after it goes to the back, so you can
@@ -70,6 +85,8 @@ machine every second and copies new text here (`mods/clicker-spaces/clipboard.js
   again after a minute.
 
 **Files panel.**
+- *Frame.* With `bare`, as the layout sets it, the panel has no frame of its own: the sheet
+  shows through, and its header is 32 px without a line under it, as in Herdr's Files panel.
 - *Worktrees.* In a git repo the header shows a select with the shown worktree's branch.
   It lists "Follow focused pane" and every worktree of the focused pane's repo
   (`git worktree list`, on that pane's machine): branch, path, "main checkout", and how
@@ -145,22 +162,24 @@ machine every second and copies new text here (`mods/clicker-spaces/clipboard.js
 
 ## Built from
 
-- Layout `layouts/clicker.json`: root `row` (`titlebar: none`, traffic lights at 12,16,
-  `canvas` background, 1 px `border` dividers) → `sidebar` column [`brand`, `sidebar-lists`
-  column [`spaces`, `agents`], `sidebar-footer`] + `work` column [`tabs`, `work-body` row
-  [`main` (`{ "tab": "active", "pane": … }`), `panel` column [`panel-body` stack
-  [`files`, `changes`]]], `status`]. Node ids are the shipped `main` layout's, which the
-  shipped mods look up (`sidebar`, `panel`, `panel-body`).
-- `clicker-agents`, `clicker-spaces`, `clicker-files`: copies of the shipped `agents`,
-  `spaces`, `files` mods of Herdr 0.1.18 with the changes above (each says so at its top).
-  Everything else follows the shipped mods: when Herdr updates them, carry their changes
-  over (`cloned_from` says which version they match). Shipped mods
-  used as they are: `workspace-chrome` (also for icons), `tabs`, `pane`, `changes`,
-  `workspace-status`.
-- `herdr`: `agents`, `spaces`, `panes`, `focused`, `terminals`, `theme`, `settings`,
-  `shared`/`setShared`, `setAgentOrder`, `layout`, `window`, `run` (`pane.focus`,
-  `layout.resize`, `terminal.pin`, …), `exec`, `readTextFile`, `watchFolder`,
-  `openOverlay`/`closeOverlay`, `appHome`, `home`, `checking`. `gpui-base`: `HoverCard`
+- Layout `layouts/clicker.json`: a copy of Herdr 0.1.20's `main` (`cloned_from`), with its
+  options. Root `row` → `sidebar` column [`sidebar-top`, `sidebar-lists` column [`spaces`,
+  `agents`], `sidebar-footer`], all `clicker-side` with `part` top, spaces, agents and foot
+  + `work` column [`tabs`, `work-body` row [`sheet-left-margin` (shown while the sidebar is
+  hidden), `sheet` row [`main` (`{ "tab": "active", "pane": … }`), `panel` column
+  [`panel-body` stack [`files`, `changes`]]], `sheet-right-margin`], `work-bottom` row
+  [`clipboard-sync`]]. Node ids are the `main` layout's, which the shipped and copied mods
+  look up (`sidebar`, `sheet-left-margin`, `panel`, `panel-body`).
+- `clicker-side`, `clicker-files`: copies of the shipped `sheet-side` and `files` mods of
+  Herdr 0.1.20 with the changes above (each says so at its top). Everything else follows the
+  shipped mods: when Herdr updates them, carry their changes over (`cloned_from` says which
+  version they match). `clicker-clipboard` is Clicker's own. Shipped mods used as they are:
+  `sheet-tabs`, `sheet-pane`, `changes`, `workspace-chrome` (icons), and from the sidebar's
+  menus `worktree` and `machine-add`.
+- `herdr`: `agents`, `spaces`, `machines`, `panes`, `focused`, `terminals`, `theme`,
+  `settings`, `shared`/`setShared`, `setAgentOrder`, `layout`, `layoutOptions`, `window`,
+  `run` (`pane.focus`, `layout.resize`, `terminal.pin`, …), `exec`, `hc`, `readTextFile`,
+  `watchFolder`, `openOverlay`/`closeOverlay`, `appHome`, `home`, `checking`. `gpui-base`: `HoverCard`
   (the space card), `Popover` (the worktree select, the filter menu), `Input` (the file name search), `TextView` (Markdown), `Editor`
   (source). `fs/promises` for the cache.
 - Programs: `git` (`rev-parse`, `worktree list --porcelain -z`, `ls-files` with an

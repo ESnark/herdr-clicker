@@ -1,8 +1,8 @@
 herdr-clicker
 Copyright 2026 ESnark
 
-This project contains modified versions of the `main` layout and the `agents`,
-`spaces` and `files` mods shipped with the Herdr app
+This project contains modified versions of the `main` layout and the `sheet-side`
+and `files` mods shipped with the Herdr app
 (https://github.com/herdrdev/herdr-app), licensed under the Apache License,
 Version 2.0. Each modified mod says at its top what changed.
 
